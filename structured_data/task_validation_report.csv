@@ -1,0 +1,16 @@
+metric,value
+Original task relationships,23939
+Unique tasks,4735
+Total occupations,426
+Occupations with tasks,393
+Occupations without tasks,33
+Occupation coverage (%),92.25
+Duplicate relationships,0
+Invalid occupation references,0
+Unmatched source records,0
+Changed description records,12561
+Missing task descriptions,0
+Missing task types,191
+Missing importance values,4735
+Missing source versions,4735
+CSV round-trip validation,PASSED
