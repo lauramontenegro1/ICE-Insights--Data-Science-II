@@ -1,0 +1,10 @@
+{
+  "description": "An employee profile tool for IT teams to document career interests, skills, AI experience, strengths, and learning preferences for development planning.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
