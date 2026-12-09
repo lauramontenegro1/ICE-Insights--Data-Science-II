@@ -122,8 +122,24 @@ export function getProfileOptions() {
   };
 }
 
-export async function submitProfile(profile: unknown): Promise<{ id: string }> {
-  await new Promise((resolve) => setTimeout(resolve, 650));
-  console.info("Mock profile submitted", profile);
-  return { id: "profile_mock_001" };
+/**
+ * Until the FastAPI endpoint exists, each submitted profile is downloaded as
+ * profile_<profileId>.json so the team can collect them into a dataset.
+ * Later: replace the download with a POST to the FastAPI profiles endpoint.
+ */
+export async function submitProfile(
+  profile: { profileId: string } & Record<string, unknown>,
+): Promise<{ id: string }> {
+  const id = profile.profileId.trim();
+  const record = { ...profile, profileId: id, submittedAt: new Date().toISOString() };
+  const blob = new Blob([JSON.stringify(record, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `profile_${id}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { id };
 }

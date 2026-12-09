@@ -22,6 +22,7 @@ type Language = {
 type TargetOccupation = { label: string; custom: boolean };
 
 type FormData = {
+  profileId: string;
   consent: boolean;
   hrView: boolean;
   cvName: string;
@@ -52,31 +53,26 @@ type FormData = {
 };
 
 const initialData: FormData = {
+  profileId: "",
   consent: false,
   hrView: false,
-  cvName: "Alex_Morgan_CV.pdf",
+  cvName: "",
   skipCv: false,
-  area: "IT",
-  occupation: "Software developer",
+  area: "",
+  occupation: "",
   occupationOther: "",
-  jobTitle: "Senior Software Engineer",
-  seniority: "Senior",
-  totalYears: "8",
-  occupationYears: "6",
-  qualification: "Bachelor's degree",
-  study: "Computer Science",
-  certifications: "AWS Certified Developer",
-  languages: [
-    { language: "English", other: "", level: "", preferred: false, fromCv: true },
-    { language: "German", other: "", level: "", preferred: false, fromCv: true },
-  ],
-  department: "Digital Platforms",
-  skills: ["TypeScript", "React", "REST APIs", "Git", "Agile development"].map((label) => ({
-    label,
-    origin: "cv" as const,
-  })),
+  jobTitle: "",
+  seniority: "",
+  totalYears: "",
+  occupationYears: "",
+  qualification: "",
+  study: "",
+  certifications: "",
+  languages: [{ language: "", other: "", level: "", preferred: false, fromCv: false }],
+  department: "",
+  skills: [],
   skillsChecked: false,
-  targetOccupations: [{ label: "AI engineer", custom: false }],
+  targetOccupations: [],
   ratings: {} as Record<string, number>,
   topSkills: [],
   aiFamiliarity: "",
@@ -396,7 +392,13 @@ export default function App() {
   const validate = () => {
     const e: Errors = {};
     if (step === 0 && !data.consent) e.consent = "You must agree before you can continue.";
+    if (step === 1) {
+      if (!data.profileId.trim()) e.profileId = "Enter a profile ID, for example CV01.";
+      else if (!/^[A-Za-z0-9_-]+$/.test(data.profileId.trim()))
+        e.profileId = "Use only letters, numbers, - and _ in the profile ID.";
+    }
     if (step === 2) {
+      if (!data.occupation) e.occupation = "Choose your career area and occupation.";
       if (data.occupation === "Other" && !data.occupationOther.trim())
         e.occupationOther = "Enter your occupation.";
       if (!data.jobTitle) e.jobTitle = "Enter your current job title.";
@@ -427,7 +429,7 @@ export default function App() {
     }
     if (step === 3) {
       if (data.skills.length < 3) e.skills = "Add at least 3 skills.";
-      if (data.cvName && !data.skipCv && !data.skillsChecked)
+      if (data.skills.some((skill) => skill.origin === "cv") && !data.skillsChecked)
         e.skillsChecked = "Confirm that you have checked the CV skills.";
     }
     if (step === 4) {
@@ -471,7 +473,7 @@ export default function App() {
 
   const content = useMemo(() => {
     if (step === 0) return <Consent data={data} set={set} errors={errors} />;
-    if (step === 1) return <Cv data={data} set={set} />;
+    if (step === 1) return <Cv data={data} set={set} errors={errors} />;
     if (step === 2) return <Role data={data} set={set} errors={errors} options={options} />;
     if (step === 3)
       return (
@@ -508,7 +510,19 @@ export default function App() {
     }
   };
 
-  if (submitted) return <ThankYou />;
+  if (submitted)
+    return (
+      <ThankYou
+        profileId={data.profileId.trim()}
+        onNew={() => {
+          setData(initialData);
+          setErrors({});
+          setStep(0);
+          setSubmitted(false);
+          window.scrollTo({ top: 0 });
+        }}
+      />
+    );
 
   return (
     <div className="min-h-screen bg-[#f6f7fb] text-slate-900">
@@ -640,7 +654,7 @@ export default function App() {
               )}
             </div>
             <p className="mt-7 text-center text-xs text-slate-400">
-              Your progress is saved automatically on this device.
+              Your answers are kept only while this page is open. Don’t refresh before you submit.
             </p>
           </div>
         </main>
@@ -720,7 +734,7 @@ function Consent({ data, set, errors }: StepProps & { errors: Errors }) {
   );
 }
 
-function Cv({ data, set }: StepProps) {
+function Cv({ data, set, errors }: StepProps & { errors: Errors }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -728,6 +742,21 @@ function Cv({ data, set }: StepProps) {
         title="Add your CV"
         intro="We can use your CV to pre-fill your profile. You’ll review everything before submitting."
       />
+      <div className="mb-6">
+        <Field
+          label="Profile ID"
+          required
+          error={errors.profileId}
+          hint="A short ID for this profile, such as CV01. The saved file is named after it."
+        >
+          <Input
+            value={data.profileId}
+            onChange={(v) => set("profileId", v)}
+            placeholder="e.g. CV01"
+            error={!!errors.profileId}
+          />
+        </Field>
+      </div>
       {data.cvName && !data.skipCv ? (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5">
           <div className="flex flex-wrap items-center gap-4">
@@ -837,11 +866,12 @@ function Role({
             options={["IT", "Management", "Business"]}
           />
         </Field>
-        <Field label="Occupation">
+        <Field label="Occupation" required error={errors.occupation}>
           <Select
             value={data.occupation}
             onChange={(v) => set("occupation", v)}
-            options={[...occupations, "Other"]}
+            options={data.area ? [...occupations, "Other"] : []}
+            placeholder={data.area ? "Select an option" : "Choose a career area first"}
           />
         </Field>
         {data.occupation === "Other" && (
@@ -1050,26 +1080,17 @@ function Skills({
   add: (v: string) => void;
   remove: (v: string) => void;
 }) {
+  const hasCvSkills = data.skills.some((skill) => skill.origin === "cv");
   return (
     <>
       <SectionTitle
         title="Check your skills"
         intro={
-          data.cvName
+          hasCvSkills
             ? "We found these ESCO skills in your CV. Untick anything that doesn’t look right, then add what’s missing."
             : "Add at least three ESCO skills that best reflect your current experience."
         }
       />
-      {data.cvName && (
-        <div className="mb-6 rounded-xl border border-violet-100 bg-violet-50 p-4 text-sm leading-6 text-violet-950">
-          <span className="mb-1 flex items-center gap-2 font-bold">
-            <Icon name="sparkle" className="h-4 w-4 text-violet-700" />
-            CV context
-          </span>
-          “Developed customer-facing applications in React and TypeScript, collaborating in Agile
-          teams and integrating REST APIs…”
-        </div>
-      )}
       <div className="space-y-2">
         {data.skills.map((skill) => (
           <label
@@ -1112,7 +1133,7 @@ function Skills({
           />
         </Field>
       </div>
-      {data.cvName && (
+      {hasCvSkills && (
         <div
           className={`mt-6 rounded-xl border p-4 ${errors.skillsChecked ? "border-rose-400 bg-rose-50" : "border-slate-200"}`}
         >
@@ -1467,8 +1488,9 @@ function Review({ data, goTo }: { data: FormData; goTo: (n: number) => void }) {
   const cards = [
     [
       "Consent & CV",
-      0,
+      1,
       [
+        ["Profile ID", data.profileId.trim()],
         ["Profile sharing", data.hrView ? "HR/L&D allowed" : "Private"],
         ["CV", data.cvName || "Not provided"],
       ],
@@ -1552,7 +1574,7 @@ function Review({ data, goTo }: { data: FormData; goTo: (n: number) => void }) {
   );
 }
 
-function ThankYou() {
+function ThankYou({ profileId, onNew }: { profileId: string; onNew: () => void }) {
   return (
     <div className="grid min-h-screen place-items-center bg-[#f6f7fb] p-5">
       <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-xl shadow-slate-200/50 sm:p-12">
@@ -1561,15 +1583,16 @@ function ThankYou() {
         </div>
         <h1 className="mt-6 text-3xl font-bold tracking-tight text-slate-950">Profile submitted</h1>
         <p className="mt-3 leading-7 text-slate-600">
-          Thank you, Alex. Your employee profile has been saved and is ready for your
-          career-development journey.
+          Thank you. Profile <span className="font-bold text-slate-900">{profileId}</span> has been
+          saved to your Downloads folder as{" "}
+          <span className="font-bold text-slate-900">profile_{profileId}.json</span>.
         </p>
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={onNew}
           className="mt-8 rounded-xl bg-indigo-700 px-5 py-3 text-sm font-bold text-white hover:bg-indigo-800"
         >
-          View profile
+          Fill in another profile
         </button>
         <p className="mt-5 text-xs text-slate-400">
           You can update or delete your information at any time.
