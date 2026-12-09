@@ -1,0 +1,13 @@
+{
+  "data_kind": "demo",
+  "occupation_id": "DEMO_TESTER",
+  "transformations": [
+    {"transformation_id":"DEMO_C1","task_id":"DEMO_T1","transformed_task":"Review and validate AI-generated test cases","transformation_type":"Expanded human responsibility","review_status":"Illustrative only","source_title":"Pipeline 1.2 example (not validated evidence)","source_url":"","source_date":"","original_statement":"Illustrative example from the project design.","evidence_status":"Not verified"},
+    {"transformation_id":"DEMO_C2","task_id":"DEMO_T2","transformed_task":"Validate AI-assisted analysis","transformation_type":"AI-assisted existing task","review_status":"Illustrative only","source_title":"Pipeline 1.2 example (not validated evidence)","source_url":"","source_date":"","original_statement":"Illustrative example from the project design.","evidence_status":"Not verified"},
+    {"transformation_id":"DEMO_C3","task_id":"DEMO_T3","transformed_task":"Review AI-generated automation scripts","transformation_type":"AI-performed activity requiring human supervision","review_status":"Illustrative only","source_title":"Pipeline 1.2 example (not validated evidence)","source_url":"","source_date":"","original_statement":"Illustrative example from the project design.","evidence_status":"Not verified"}
+  ],
+  "roles": [
+    {"role_id":"DEMO_R1","title":"AI Quality Assurance Engineer","role_type":"Potential emerging specialisation","description":"Explore evaluation and validation of AI-generated test outputs.","review_status":"Illustrative only","transformation_ids":["DEMO_C1","DEMO_C2"],"required_skills":["LLM evaluation","AI output validation"]},
+    {"role_id":"DEMO_R2","title":"AI Test Automation Specialist","role_type":"AI-integrated specialisation","description":"Explore AI-assisted testing workflows.","review_status":"Illustrative only","transformation_ids":["DEMO_C3"],"required_skills":["Test automation","AI-assisted testing tools"]}
+  ]
+}
