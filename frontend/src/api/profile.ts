@@ -1,70 +1,40 @@
 /**
  * API boundary for the employee profile flow.
- * Replace these mock implementations with FastAPI HTTP calls without changing the UI.
+ * Occupations, skills and tasks come from the cleaned ESCO / O*NET tables in
+ * cleaning_data/, exported to src/data/ by `python export_frontend_data.py`.
+ * Replace these implementations with FastAPI HTTP calls without changing the UI.
  */
+import data from "../data/options.json";
+
+export type Occupation = { id: string; title: string; area: string; sector: string };
+export type Task = { id: string; text: string };
+export type OccupationDetails = {
+  essentialSkills: string[];
+  optionalSkills: string[];
+  tasks: Task[];
+};
 export type ProfileOptions = ReturnType<typeof getProfileOptions>;
 
-export function getProfileOptions() {
-  const occupations = {
-    IT: [
-      "Software developer",
-      "Data analyst",
-      "Systems analyst",
-      "ICT project manager",
-      "Cybersecurity specialist",
-    ],
-    Management: [
-      "Operations manager",
-      "Programme manager",
-      "Product manager",
-      "Department manager",
-    ],
-    Business: [
-      "Business analyst",
-      "Financial analyst",
-      "Marketing specialist",
-      "Human resources specialist",
-    ],
-  };
+const occupations: Occupation[] = data.occupations;
 
+export function getProfileOptions() {
   return {
+    careerAreas: data.careerAreas,
     occupations,
-    allOccupations: [
-      ...Object.values(occupations).flat(),
-      "AI engineer",
-      "Data scientist",
-      "Solutions architect",
-      "Not sure",
-    ],
-    skills: [
-      "TypeScript",
-      "React",
-      "REST APIs",
-      "Git",
-      "Agile development",
-      "Python",
-      "Cloud computing",
-      "Data analysis",
-      "Cybersecurity",
-      "Software testing",
-      "Project management",
-      "Technical writing",
-      "Database design",
-      "Machine learning",
-    ],
+    allOccupations: [...occupations.map((occupation) => occupation.title), "Not sure"],
+    skills: data.skills,
     languages: ["German", "English", "French", "Spanish", "Hindi"],
-    ratingSkills: [
+    aiSkills: [
       "AI literacy",
       "Prompting AI tools",
       "Evaluating AI outputs",
       "Responsible AI use",
       "AI workflow design",
       "Working with AI-powered tools",
-      "Software development",
-      "API integration",
-      "Technical problem solving",
-      "Machine learning fundamentals",
     ],
+    /** Used for "Current role" ratings when the occupation has no ESCO skills (e.g. "Other"). */
+    fallbackRoleSkills: ["Software development", "API integration", "Technical problem solving"],
+    targetRoleSkills: ["Machine learning fundamentals"],
     aiRoles: [
       {
         id: "ai-quality-assurance-engineer",
@@ -122,16 +92,73 @@ export function getProfileOptions() {
   };
 }
 
+let detailsByOccupation: Promise<Record<string, OccupationDetails>> | undefined;
+
+/** Essential/optional ESCO skills and O*NET tasks for one occupation (loaded on first use). */
+export async function getOccupationDetails(occupationId: string): Promise<OccupationDetails> {
+  detailsByOccupation ??= import("../data/occupation_details.json").then(
+    (module) => module.default as Record<string, OccupationDetails>,
+  );
+  const details = (await detailsByOccupation)[occupationId];
+  return details ?? { essentialSkills: [], optionalSkills: [], tasks: [] };
+}
+
 /**
- * Until the FastAPI endpoint exists, each submitted profile is downloaded as
- * profile_<profileId>.json so the team can collect them into a dataset.
- * Later: replace the download with a POST to the FastAPI profiles endpoint.
+ * Every skill the ratings step asks about besides the employee's own, with its group.
+ * "Current role" uses the first 3 essential ESCO skills of the chosen occupation.
+ */
+export function ratingSkillRows(
+  options: ProfileOptions,
+  details: OccupationDetails | null,
+  ownSkills: string[],
+) {
+  const seen = new Set(ownSkills.map((skill) => skill.toLowerCase()));
+  const rows: { skill: string; tag: string }[] = [];
+  const push = (skills: string[], tag: string, limit = Infinity) => {
+    let added = 0;
+    for (const skill of skills) {
+      if (added >= limit) break;
+      const key = skill.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push({ skill, tag });
+      added++;
+    }
+  };
+  const roleSkills = details?.essentialSkills.length
+    ? details.essentialSkills
+    : options.fallbackRoleSkills;
+  push(options.aiSkills, "AI skill");
+  push(roleSkills, "Current role", 3);
+  push(options.targetRoleSkills, "Target role");
+  return rows;
+}
+
+/**
+ * Until the FastAPI endpoint exists, each submitted profile is saved as
+ * profile_<profileId>.json in the project's datasets/profiles/ folder by the
+ * Vite dev server (see saveProfilesToProject in vite.config.ts).
+ * Without the dev server (e.g. a static build) the file is downloaded instead.
+ * Later: point this POST at the FastAPI profiles endpoint.
  */
 export async function submitProfile(
   profile: { profileId: string } & Record<string, unknown>,
-): Promise<{ id: string }> {
+): Promise<{ id: string; savedTo: string }> {
   const id = profile.profileId.trim();
   const record = { ...profile, profileId: id, submittedAt: new Date().toISOString() };
+  try {
+    const response = await fetch(`${import.meta.env.BASE_URL}api/profiles`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(record),
+    });
+    if (response.ok) {
+      const result = (await response.json()) as { file: string };
+      return { id, savedTo: result.file };
+    }
+  } catch {
+    // No dev server: fall back to a browser download below.
+  }
   const blob = new Blob([JSON.stringify(record, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -141,5 +168,5 @@ export async function submitProfile(
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return { id };
+  return { id, savedTo: `your Downloads folder as profile_${id}.json` };
 }

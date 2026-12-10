@@ -21,6 +21,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
 react(),
       tailwindcss(),
+      saveProfilesToProject(),
       figmaSiteConfiguration(siteConfiguration),
       figmaPublicDirSync(),
       figmaErrorOverlayReplay(),
@@ -49,6 +50,44 @@ react(),
     },
   }
 })
+
+/**
+ * Dev-server endpoint POST /api/profiles: writes each submitted profile to
+ * <repo>/datasets/profiles/profile_<profileId>.json so the team's form
+ * submissions collect inside the project instead of the browser's Downloads.
+ */
+function saveProfilesToProject(): Plugin {
+  const outDir = path.resolve(__dirname, '../datasets/profiles')
+  return {
+    name: 'save-profiles-to-project',
+    configureServer(server) {
+      server.middlewares.use('/api/profiles', (req, res, next) => {
+        if (req.method !== 'POST') return next()
+        let body = ''
+        req.on('data', (chunk) => (body += chunk))
+        req.on('end', () => {
+          const reply = (status: number, payload: object) => {
+            res.statusCode = status
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify(payload))
+          }
+          try {
+            const profile = JSON.parse(body)
+            const id = String(profile.profileId ?? '').trim()
+            if (!/^[A-Za-z0-9_-]+$/.test(id)) return reply(400, { error: 'Invalid profile ID' })
+            fs.mkdirSync(outDir, { recursive: true })
+            const file = path.join(outDir, `profile_${id}.json`)
+            fs.writeFileSync(file, JSON.stringify(profile, null, 2) + '\n')
+            const relative = path.relative(path.resolve(__dirname, '..'), file)
+            reply(200, { id, file: relative.split(path.sep).join('/') })
+          } catch (error) {
+            reply(500, { error: String(error) })
+          }
+        })
+      })
+    },
+  }
+}
 
 type FigmaSiteConfiguration = {
   title?: string

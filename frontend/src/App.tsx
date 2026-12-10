@@ -1,5 +1,13 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
-import { getProfileOptions, submitProfile, type ProfileOptions } from "./api/profile";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  getOccupationDetails,
+  getProfileOptions,
+  ratingSkillRows,
+  submitProfile,
+  type OccupationDetails,
+  type ProfileOptions,
+  type Task,
+} from "./api/profile";
 
 const steps = [
   ["Consent", "Privacy & permissions"],
@@ -28,8 +36,10 @@ type FormData = {
   cvName: string;
   skipCv: boolean;
   area: string;
+  occupationId: string;
   occupation: string;
   occupationOther: string;
+  tasks: Task[];
   jobTitle: string;
   seniority: string;
   totalYears: string;
@@ -59,8 +69,10 @@ const initialData: FormData = {
   cvName: "",
   skipCv: false,
   area: "",
+  occupationId: "",
   occupation: "",
   occupationOther: "",
+  tasks: [],
   jobTitle: "",
   seniority: "",
   totalYears: "",
@@ -348,7 +360,21 @@ export default function App() {
   const [errors, setErrors] = useState<Errors>({});
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [savedTo, setSavedTo] = useState("");
   const [options] = useState<ProfileOptions>(() => getProfileOptions());
+  const [details, setDetails] = useState<OccupationDetails | null>(null);
+
+  useEffect(() => {
+    setDetails(null);
+    if (!data.occupationId || data.occupationId === "other") return;
+    let cancelled = false;
+    getOccupationDetails(data.occupationId).then((result) => {
+      if (!cancelled) setDetails(result);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [data.occupationId]);
 
   const set = <K extends keyof FormData>(key: K, value: FormData[K]) =>
     setData((d) => ({ ...d, [key]: value }));
@@ -433,12 +459,10 @@ export default function App() {
         e.skillsChecked = "Confirm that you have checked the CV skills.";
     }
     if (step === 4) {
+      const ownSkills = data.skills.map((skill) => skill.label);
       const visibleSkills = [
-        ...data.skills.map((skill) => skill.label),
-        ...options.ratingSkills.filter(
-          (skill) =>
-            !data.skills.some((ownSkill) => ownSkill.label.toLowerCase() === skill.toLowerCase()),
-        ),
+        ...ownSkills,
+        ...ratingSkillRows(options, details, ownSkills).map((row) => row.skill),
       ];
       if (visibleSkills.some((skill) => data.ratings[skill] === undefined))
         e.ratings = "Rate every skill before continuing. No ratings have been pre-selected.";
@@ -474,7 +498,8 @@ export default function App() {
   const content = useMemo(() => {
     if (step === 0) return <Consent data={data} set={set} errors={errors} />;
     if (step === 1) return <Cv data={data} set={set} errors={errors} />;
-    if (step === 2) return <Role data={data} set={set} errors={errors} options={options} />;
+    if (step === 2)
+      return <Role data={data} set={set} errors={errors} options={options} details={details} />;
     if (step === 3)
       return (
         <Skills
@@ -482,11 +507,15 @@ export default function App() {
           set={set}
           errors={errors}
           options={options}
+          details={details}
           add={addSkill}
           remove={removeSkill}
         />
       );
-    if (step === 4) return <Ratings data={data} set={set} errors={errors} options={options} />;
+    if (step === 4)
+      return (
+        <Ratings data={data} set={set} errors={errors} options={options} details={details} />
+      );
     if (step === 5)
       return (
         <Interests
@@ -498,12 +527,13 @@ export default function App() {
         />
       );
     return <Review data={data} goTo={goTo} />;
-  }, [step, data, errors, options]);
+  }, [step, data, errors, options, details]);
 
   const send = async () => {
     setSubmitting(true);
     try {
-      await submitProfile(data);
+      const result = await submitProfile(data);
+      setSavedTo(result.savedTo);
       setSubmitted(true);
     } finally {
       setSubmitting(false);
@@ -514,6 +544,7 @@ export default function App() {
     return (
       <ThankYou
         profileId={data.profileId.trim()}
+        savedTo={savedTo}
         onNew={() => {
           setData(initialData);
           setErrors({});
@@ -844,11 +875,25 @@ function Role({
   set,
   errors,
   options,
+  details,
 }: StepProps & {
   errors: Errors;
   options: ProfileOptions;
+  details: OccupationDetails | null;
 }) {
-  const occupations = options.occupations[data.area as keyof typeof options.occupations] || [];
+  const sectors = new Map<string, ProfileOptions["occupations"]>();
+  for (const occupation of options.occupations) {
+    if (occupation.area !== data.area) continue;
+    sectors.set(occupation.sector, [...(sectors.get(occupation.sector) || []), occupation]);
+  }
+  const chooseOccupation = (id: string) => {
+    set("occupationId", id);
+    set(
+      "occupation",
+      id === "other" ? "Other" : options.occupations.find((o) => o.id === id)?.title || "",
+    );
+    set("tasks", []);
+  };
   return (
     <>
       <SectionTitle
@@ -861,18 +906,35 @@ function Role({
             value={data.area}
             onChange={(v) => {
               set("area", v);
-              set("occupation", "");
+              chooseOccupation("");
             }}
-            options={["IT", "Management", "Business"]}
+            options={options.careerAreas}
           />
         </Field>
-        <Field label="Occupation" required error={errors.occupation}>
-          <Select
-            value={data.occupation}
-            onChange={(v) => set("occupation", v)}
-            options={data.area ? [...occupations, "Other"] : []}
-            placeholder={data.area ? "Select an option" : "Choose a career area first"}
-          />
+        <Field
+          label="Occupation"
+          required
+          error={errors.occupation}
+          hint={data.area ? "ESCO occupations, grouped by ISCO group" : undefined}
+        >
+          <select
+            className={control}
+            value={data.occupationId}
+            disabled={!data.area}
+            onChange={(e) => chooseOccupation(e.target.value)}
+          >
+            <option value="">{data.area ? "Select an option" : "Choose a career area first"}</option>
+            {[...sectors].map(([sector, items]) => (
+              <optgroup key={sector} label={sector}>
+                {items.map((occupation) => (
+                  <option key={occupation.id} value={occupation.id}>
+                    {occupation.title}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+            {data.area && <option value="other">Other</option>}
+          </select>
         </Field>
         {data.occupation === "Other" && (
           <div className="sm:col-span-2">
@@ -1062,8 +1124,87 @@ function Role({
             <Input value={data.department} onChange={(v) => set("department", v)} />
           </Field>
         </div>
+        {data.occupationId && data.occupationId !== "other" && (
+          <div className="sm:col-span-2">
+            <Field
+              label="Tasks in your role"
+              hint="Optional · Tick the tasks you do in your job. Task statements come from O*NET."
+            >
+              <TaskPicker
+                key={data.occupationId}
+                details={details}
+                selected={data.tasks}
+                onChange={(tasks) => set("tasks", tasks)}
+              />
+            </Field>
+          </div>
+        )}
       </div>
     </>
+  );
+}
+
+function TaskPicker({
+  details,
+  selected,
+  onChange,
+}: {
+  details: OccupationDetails | null;
+  selected: Task[];
+  onChange: (tasks: Task[]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  if (!details) return <p className="text-sm text-slate-500">Loading tasks…</p>;
+  if (details.tasks.length === 0)
+    return (
+      <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
+        No task list is available for this occupation yet.
+      </p>
+    );
+  const search = query.trim().toLowerCase();
+  const visible = search
+    ? details.tasks.filter((task) => task.text.toLowerCase().includes(search))
+    : details.tasks;
+  const isSelected = (task: Task) => selected.some((item) => item.text === task.text);
+  return (
+    <div className="rounded-xl border border-slate-200">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 p-3">
+        <input
+          className={`${control} flex-1`}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={`Search ${details.tasks.length} tasks…`}
+        />
+        <span className="text-xs font-bold text-slate-500">
+          {selected.length} of {details.tasks.length} selected
+        </span>
+      </div>
+      <div className="max-h-80 space-y-1 overflow-y-auto p-2">
+        {visible.map((task) => (
+          <label
+            key={task.text}
+            className="flex cursor-pointer items-start gap-3 rounded-lg px-2 py-2 text-sm leading-5 text-slate-700 hover:bg-slate-50"
+          >
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-indigo-700"
+              checked={isSelected(task)}
+              onChange={(e) =>
+                onChange(
+                  e.target.checked
+                    ? [...selected, task]
+                    : selected.filter((item) => item.text !== task.text),
+                )
+              }
+            />
+            {task.text}
+          </label>
+        ))}
+        {visible.length === 0 && (
+          <p className="p-3 text-sm text-slate-500">No tasks match “{query}”.</p>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1072,15 +1213,23 @@ function Skills({
   set,
   errors,
   options,
+  details,
   add,
   remove,
 }: StepProps & {
   errors: Errors;
   options: ProfileOptions;
+  details: OccupationDetails | null;
   add: (v: string) => void;
   remove: (v: string) => void;
 }) {
+  const [showAllSuggestions, setShowAllSuggestions] = useState(false);
   const hasCvSkills = data.skills.some((skill) => skill.origin === "cv");
+  const notAdded = (option: string) =>
+    !data.skills.some((skill) => skill.label.toLowerCase() === option.toLowerCase());
+  const essential = details?.essentialSkills.filter(notAdded) || [];
+  const optional = details?.optionalSkills.filter(notAdded) || [];
+  const suggestions = showAllSuggestions ? [...essential, ...optional] : essential.slice(0, 12);
   return (
     <>
       <SectionTitle
@@ -1118,16 +1267,50 @@ function Skills({
         ))}
       </div>
       {errors.skills && <p className="mt-2 text-sm font-medium text-rose-700">{errors.skills}</p>}
+      {essential.length + optional.length > 0 && (
+        <div className="mt-6">
+          <Field
+            label={`Suggested skills for ${data.occupation.toLowerCase()}`}
+            hint={
+              showAllSuggestions
+                ? "Essential skills first, then optional ones, from ESCO. Click a skill to add it."
+                : "Essential ESCO skills for your occupation. Click a skill to add it."
+            }
+          >
+            <div className="flex flex-wrap gap-2">
+              {suggestions.map((skill) => (
+                <button
+                  key={skill}
+                  type="button"
+                  disabled={data.skills.length >= 15}
+                  onClick={() => add(skill)}
+                  className={`rounded-full border px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40 ${essential.includes(skill) ? "border-indigo-200 bg-indigo-50/50 text-indigo-900 hover:border-indigo-400" : "border-slate-300 text-slate-700 hover:border-indigo-300"}`}
+                >
+                  + {skill}
+                </button>
+              ))}
+            </div>
+            {(essential.length > 12 || optional.length > 0) && (
+              <button
+                type="button"
+                onClick={() => setShowAllSuggestions(!showAllSuggestions)}
+                className="mt-3 text-sm font-bold text-indigo-700"
+              >
+                {showAllSuggestions
+                  ? "Show fewer"
+                  : `Show all ${essential.length + optional.length} skills for this occupation`}
+              </button>
+            )}
+          </Field>
+        </div>
+      )}
       <div className="mt-6">
         <Field
           label="Add a missing skill"
           hint={`${data.skills.length} of 15 skills added · pick from the ESCO list, or type your own if none fits`}
         >
           <Combobox
-            options={options.skills.filter(
-              (option) =>
-                !data.skills.some((skill) => skill.label.toLowerCase() === option.toLowerCase()),
-            )}
+            options={options.skills.filter(notAdded)}
             placeholder="Search ESCO skills…"
             onAdd={add}
           />
@@ -1154,10 +1337,13 @@ function Ratings({
   set,
   errors,
   options,
-}: StepProps & { errors: Errors; options: ProfileOptions }) {
+  details,
+}: StepProps & { errors: Errors; options: ProfileOptions; details: OccupationDetails | null }) {
   const labels = ["None", "Awareness", "Guided", "Independent", "Advanced"];
-  const roleSkills = options.ratingSkills.filter(
-    (skill) => !data.skills.some((own) => own.label.toLowerCase() === skill.toLowerCase()),
+  const roleSkills = ratingSkillRows(
+    options,
+    details,
+    data.skills.map((skill) => skill.label),
   );
   const skillRow = (skill: string, tag: string, own?: Skill) => (
     <div key={skill} className="rounded-xl border border-slate-200 p-4">
@@ -1269,13 +1455,7 @@ function Ratings({
       </div>
       <h2 className="mb-4 mt-8 text-lg font-bold text-slate-950">AI and role skills</h2>
       <div className="space-y-3">
-        {roleSkills.map((skill) => {
-          const index = options.ratingSkills.indexOf(skill);
-          return skillRow(
-            skill,
-            index < 6 ? "AI skill" : index < 9 ? "Current role" : "Target role",
-          );
-        })}
+        {roleSkills.map(({ skill, tag }) => skillRow(skill, tag))}
       </div>
     </>
   );
@@ -1499,7 +1679,17 @@ function Review({ data, goTo }: { data: FormData; goTo: (n: number) => void }) {
       "Current role",
       2,
       [
+        [
+          "Occupation",
+          data.occupation === "Other" ? data.occupationOther : `${data.occupation} (${data.area})`,
+        ],
         ["Role", `${data.jobTitle} · ${data.seniority}`],
+        [
+          "Tasks",
+          data.tasks.length
+            ? `${data.tasks.length} task${data.tasks.length === 1 ? "" : "s"} selected`
+            : "None selected",
+        ],
         ["Experience", `${data.totalYears} years total`],
         ["Education", `${data.qualification}, ${data.study}`],
         ["Languages", languageSummary],
@@ -1574,7 +1764,15 @@ function Review({ data, goTo }: { data: FormData; goTo: (n: number) => void }) {
   );
 }
 
-function ThankYou({ profileId, onNew }: { profileId: string; onNew: () => void }) {
+function ThankYou({
+  profileId,
+  savedTo,
+  onNew,
+}: {
+  profileId: string;
+  savedTo: string;
+  onNew: () => void;
+}) {
   return (
     <div className="grid min-h-screen place-items-center bg-[#f6f7fb] p-5">
       <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-xl shadow-slate-200/50 sm:p-12">
@@ -1584,8 +1782,7 @@ function ThankYou({ profileId, onNew }: { profileId: string; onNew: () => void }
         <h1 className="mt-6 text-3xl font-bold tracking-tight text-slate-950">Profile submitted</h1>
         <p className="mt-3 leading-7 text-slate-600">
           Thank you. Profile <span className="font-bold text-slate-900">{profileId}</span> has been
-          saved to your Downloads folder as{" "}
-          <span className="font-bold text-slate-900">profile_{profileId}.json</span>.
+          saved to <span className="font-bold text-slate-900">{savedTo}</span>.
         </p>
         <button
           type="button"
