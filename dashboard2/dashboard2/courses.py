@@ -1,11 +1,12 @@
 """Course recommendations.
 
-There is no team course table yet, so courses come from an OPTIONAL local
-CSV file (COURSE_CATALOGUE_CSV in .env). Without it, the dashboard shows
-search links per skill instead. No course is ever invented.
+Courses come from the bundled Coursera catalogue (data/coursera_courses.csv,
+built by tools/make_coursera_catalogue.py and tools/map_course_skills.py).
+Another catalogue can be used by setting COURSE_CATALOGUE_CSV in .env.
+Skills without any matching course get search links. No course is invented.
 
 Required CSV columns: title, provider, url, skills
-Optional columns:     duration_hours, level, price
+Optional columns:     duration_hours, level, price, esco_skill_ids
 """
 import os
 import re
@@ -45,9 +46,10 @@ def load_catalogue(path):
 def match_courses(catalogue, path, labels):
     """Which path skills does each course teach?
 
-    A course teaches a skill when one of the skill's names (preferred or
-    alternative, from skill_labels) appears as a whole phrase in the
-    course's title or skills text.
+    A course teaches a skill when (a) one of its tags was mapped to that
+    skill beforehand (column esco_skill_ids), or (b) one of the skill's names
+    (preferred or alternative, from skill_labels, at least 4 characters)
+    appears as a whole phrase in the course's title or skills text.
     """
     names = {}
     for skill_id, label in zip(labels["skill_id"], labels["label"]):

@@ -55,6 +55,18 @@ def test_learning_path_stages_and_order():
     assert list(path["step"]) == [1, 2, 3, 4]
 
 
+def test_focus_hides_only_optional_skills_without_tasks():
+    gap = A.skill_gap(target(), {s: 0 for s in "S1 S2 S3 S4 S5".split()})
+    # tasks use S1 and S4; S2, S3 (essential) must stay, S5 (optional) is hidden
+    hidden = A.hidden_optional(gap, {"S1", "S4"}, have_task_data=True)
+    assert hidden == {"S5"}
+    path = A.learning_path(gap, hide=hidden)
+    assert set(path["skill_id"]) == {"S1", "S2", "S3", "S4"}
+    assert list(path["step"]) == [1, 2, 3, 4]          # renumbered
+    # no task data for the role -> nothing can be judged -> nothing hidden
+    assert A.hidden_optional(gap, set(), have_task_data=False) == set()
+
+
 def test_empty_path_when_everything_covered():
     gap = A.skill_gap(target(), {s: 4 for s in "S1 S2 S3 S4 S5".split()})
     assert A.learning_path(gap).empty

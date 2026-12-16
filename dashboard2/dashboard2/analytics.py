@@ -84,7 +84,22 @@ def required_new_skills(gap):
     return gap[gap["rating"] <= 2].reset_index(drop=True)
 
 
-def learning_path(gap):
+def hidden_optional(gap, used_in_tasks, have_task_data):
+    """Optional skills to leave out of the focused path.
+
+    Essential skills are never hidden. An optional skill stays in the path
+    if at least one task of the target occupation uses it (task_skills).
+    Without task data for the target, nothing can be judged, so nothing is
+    hidden. Returns a set of skill IDs.
+    """
+    if not have_task_data:
+        return set()
+    needed = required_new_skills(gap)
+    optional = needed[needed["essential"] == 0]
+    return set(optional["skill_id"]) - set(used_in_tasks)
+
+
+def learning_path(gap, hide=()):
     """Order the skills to learn into three stages.
 
     Stage 1: essential knowledge (understand the concepts first)
@@ -92,7 +107,8 @@ def learning_path(gap):
     Stage 3: optional skills
     Within a stage: highest priority first.
     """
-    path = required_new_skills(gap).copy()
+    path = required_new_skills(gap)
+    path = path[~path["skill_id"].isin(set(hide))].reset_index(drop=True)
     if path.empty:
         path["stage"] = pd.Series(dtype=int)
         path["step"] = pd.Series(dtype=int)

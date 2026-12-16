@@ -79,6 +79,19 @@ Within each stage: highest priority first.
 **Essential skills covered**: share of the target role's essential
 skills rated 3 or 4.
 
+## Focused path (shorter lists)
+
+Essential skills are always shown. An optional skill is shown only if at
+least one task of the target occupation uses it (task_skills). The other
+optional skills are not deleted: they are listed in a collapsed box under
+section 1, and the switch "Include all optional skills" adds them back to
+the path, courses and progress. If the target has no task links, nothing
+is hidden. Each learning-path stage is a collapsible box (first one open).
+
+Effect (default ratings): web developer -> software developer 30 -> 21 skills;
+software developer -> data scientist 95 -> 77; data analyst -> data engineer
+stays 15 (no task links, so nothing hidden).
+
 ## Courses (`dashboard2/courses.py`, `data/coursera_courses.csv`)
 
 **Data:** `data/coursera_courses.csv`, 6,645 Coursera courses (title,
@@ -153,7 +166,7 @@ be agreed with the team).
 - `dashboard2/jobs.py`: Jooble and search links
 - `dashboard2/page.py`: the five sections
 - `dashboard2/styles.py`: colours (same palette as Dashboard 1)
-- `tests/test_learning_path.py`: 10 tests for the calculations
+- `tests/test_learning_path.py`: 11 tests for the calculations
 
 ## Limitations
 

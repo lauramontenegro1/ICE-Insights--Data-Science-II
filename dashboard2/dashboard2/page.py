@@ -63,7 +63,7 @@ def _pct(value):
 
 
 # ---------------------------------------------------------------- sections
-def render_required_skills(gap, target_title):
+def render_required_skills(gap, target_title, hidden=frozenset()):
     st.header("1. Required New Skills")
     st.caption(f"What {target_title} needs that you do not have yet "
                "(rating 0–2), ordered by priority.")
@@ -91,12 +91,21 @@ def render_required_skills(gap, target_title):
     if needed.empty:
         st.success("You already cover every skill of this role.")
         return
-    st.dataframe(
-        needed[["skill", "relation_type", "skill_type", "rating", "status", "priority"]],
-        hide_index=True, width="stretch",
-        column_config={"skill": "Skill", "relation_type": "Essential / optional",
-                       "skill_type": "Type", "rating": "Your rating",
-                       "status": "Status", "priority": "Priority"})
+    columns = ["skill", "relation_type", "skill_type", "rating", "status", "priority"]
+    labels = {"skill": "Skill", "relation_type": "Essential / optional",
+              "skill_type": "Type", "rating": "Your rating",
+              "status": "Status", "priority": "Priority"}
+    focus = needed[~needed["skill_id"].isin(hidden)]
+    st.dataframe(focus[columns], hide_index=True, width="stretch", column_config=labels)
+    other = needed[needed["skill_id"].isin(hidden)]
+    if not other.empty:
+        with st.expander(f"Other optional skills, not used in {target_title}'s "
+                         f"tasks ({len(other)})"):
+            st.caption("Optional in ESCO and not linked to any task of this role, "
+                       "so they are left out of the path. Switch on "
+                       "\"Include all optional skills\" to add them.")
+            st.dataframe(other[columns], hide_index=True, width="stretch",
+                         column_config=labels)
     with st.expander("How is priority calculated?"):
         st.markdown(
             "**priority = (3 × essential + 1 × optional + 2 × demand) × (4 − rating) / 4**\n\n"
@@ -122,9 +131,8 @@ def render_learning_path(path, tasks_by_skill, task_table_present=True):
         rows = path[path["stage"] == stage_no]
         if rows.empty:
             continue
-        with st.container(border=True):
-            st.markdown(f"<span style='color:{STAGE_COLORS[stage_no]};'>●</span> "
-                        f"**{stage_name}** · {len(rows)} skills", unsafe_allow_html=True)
+        first = stage_no == path["stage"].min()
+        with st.expander(f"{stage_name} · {len(rows)} skills", expanded=first):
             for _, r in rows.iterrows():
                 st.markdown(f"**{r['step']}. {r['skill']}** — {r['status'].lower()}, "
                             f"priority {r['priority']}")
@@ -310,16 +318,22 @@ def render_dashboard2(occupation_id=None, target_occupation_id=None, ratings=Non
     if ratings is None:
         ratings = _ratings_editor(target_skills, current_skills["skill_id"], target_id)
     gap = A.skill_gap(target_skills, ratings)
-    path = A.learning_path(gap)
-
+    needed_ids = A.required_new_skills(gap)["skill_id"].tolist()
     try:
-        task_rows = D.get_tasks_for_skills(target_id, path["skill_id"].tolist(), tables)
+        task_rows = D.get_tasks_for_skills(target_id, needed_ids, tables)
         tasks_by_skill = task_rows.groupby("skill_id")["task_description"] \
                                   .apply(list).to_dict()
     except Exception:
         tasks_by_skill = {}
 
-    render_required_skills(gap, target_title)
+    # Focus: essential skills always; optional ones only if a task of the role uses them
+    hidden = A.hidden_optional(gap, tasks_by_skill.keys(), bool(tasks_by_skill))
+    if hidden and st.toggle(f"Include all optional skills (+{len(hidden)} not used in "
+                            f"this role's tasks)", value=False, key="d2_all_optional"):
+        hidden = set()
+    path = A.learning_path(gap, hide=hidden)
+
+    render_required_skills(gap, target_title, hidden)
     st.divider()
     render_learning_path(path, tasks_by_skill, "task_skills" in tables)
     st.divider()
