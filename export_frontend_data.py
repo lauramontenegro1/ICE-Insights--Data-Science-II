@@ -1,9 +1,9 @@
 """
-Export the cleaned occupation, skill and task tables to JSON for the frontend form.
+Export the cleaned occupation, skill and task tables to JSON for the Streamlit profile form.
 
 Reads   cleaning_data/{occupations,sectors,skills,occupation_skills,tasks}.csv
-Writes  frontend/src/data/options.json             (small: loaded with the page)
-        frontend/src/data/occupation_details.json  (large: loaded when an occupation is picked)
+Writes  frontend/data/options.json             (small: occupations and skill list)
+        frontend/data/occupation_details.json  (large: skills and tasks per occupation)
 
 Run from the repository root:  python export_frontend_data.py
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "cleaning_data"
-OUT = ROOT / "frontend" / "src" / "data"
+OUT = ROOT / "frontend" / "data"
 
 # Career areas shown in the form, keyed by ISCO-08 unit group (first 4 digits of occupation_id).
 CAREER_AREAS = {
