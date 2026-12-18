@@ -1,7 +1,8 @@
 """Two-section employee view. OpenAI primary; ILO independent in details."""
 from datetime import datetime, timezone
+import re
 import streamlit as st
-from .data import get_occupations, get_tasks, get_engine_outputs
+from .data import get_occupations, get_tasks, get_engine_outputs, get_profile_occupation
 from .analytics import reviewed_transformations
 from .exposure_sources import openai_csv_path, read_openai_scores, combine_sources, source_view
 from .anthropic_analysis import get_time_shares, attach_time_shares
@@ -10,6 +11,25 @@ from .employee_view import render_impact, render_task_evolution
 
 from snapshot import onet
 from .analytics import supported_roles
+
+
+def profile_occupation(names):
+    """Current occupation chosen in the employee profile form, or (None, profile_id).
+
+    Order: ?profile=CV01 in the URL (form opened this app in another browser tab/process),
+    then the keys the form leaves in st.session_state (form and dashboards in the same app).
+    Returns an occupation only if it exists in `names` ({occupation_id: title}).
+    """
+    ss = st.session_state
+    pid = st.query_params.get('profile')
+    if pid and re.fullmatch(r'[A-Za-z0-9_-]+', pid) and pid != ss.get('profile_id'):
+        try:
+            occupation = get_profile_occupation(pid)
+        except Exception:
+            occupation = None
+        ss['profile_id'], ss['current_occupation_id'] = pid, occupation
+    occupation = ss.get('current_occupation_id')
+    return (occupation if occupation in names else None), ss.get('profile_id')
 
 
 def render_dashboard1(live):
@@ -30,9 +50,24 @@ def render_dashboard1(live):
         ids = list(names)
         default = next((i for i in ids if names[i].lower() in ('data scientists','data scientist')),ids[0])
         key = 'impact_' + mode
-        occupation_id = st.selectbox('Current occupation' if live else 'Current occupation · O*NET',
-            ids, index=ids.index(st.session_state.get(key, default)) if st.session_state.get(key, default) in ids else 0,
-            format_func=names.get, key='pick_'+key)
+
+        def pick():
+            return st.selectbox('Current occupation' if live else 'Current occupation · O*NET',
+                ids, index=ids.index(st.session_state.get(key, default)) if st.session_state.get(key, default) in ids else 0,
+                format_func=names.get, key='pick_'+key)
+
+        # Live mode: the current occupation comes from the employee profile form.
+        from_profile, profile_id = profile_occupation(names) if live else (None, None)
+        if from_profile:
+            occupation_id = from_profile
+            st.markdown(f'**Current occupation** · {names[occupation_id]}')
+            st.caption(f'From your profile {profile_id}.')
+            if st.toggle('Explore a different occupation', key='d1_other'):
+                occupation_id = pick()
+        else:
+            if live:
+                st.info('Fill in the employee profile first to use your own occupation. For now, choose one below.')
+            occupation_id = pick()
         st.session_state[key] = occupation_id
         st.session_state[f"reviewed_{live}"] = (occupation_id, names[occupation_id])
         if live:

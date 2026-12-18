@@ -68,12 +68,37 @@ def render_dashboard2(live):
     visible = choose_scope(rows, examples, key)
     skills, learn, jobs = st.tabs(["Skill review", "Learning plan", "Job opportunities"])
     ratings = st.session_state.setdefault("ratings_"+key, {})
+    # Start from the ratings given in the employee profile (0-4, by skill id), once per profile.
+    profile_ratings = st.session_state.get("user_all_ratings") or {}
+    seed_key = "ratings_seeded_" + key
+    if profile_ratings and st.session_state.get(seed_key) != st.session_state.get("profile_id"):
+        for sid in rows.skill_id:
+            if sid in profile_ratings and sid not in ratings:
+                ratings[sid] = int(profile_ratings[sid])
+        st.session_state[seed_key] = st.session_state.get("profile_id")
     with skills:
         st.write("Double-click a cell under Your rating. Select Update learning plan before changing filters to keep your ratings. Then open Learning plan.")
+        if profile_ratings:
+            st.caption("Ratings you gave in your profile are filled in. Change any of them here.")
         with st.expander("Rating guide · 0 to 4"):
             for value in A.RATING_LABELS.values():
                 st.write(value)
+        # Skills of this role that nobody has rated yet are not part of the gap or the learning path.
+        unrated = rows[~rows.skill_id.isin(ratings)]
+        only_unrated = False
+        if unrated.empty:
+            st.success(f"All {len(rows)} skills of this role are rated.")
+        else:
+            with st.container(border=True):
+                st.markdown(f"**{len(unrated)} of {len(rows)} skills of this role are not rated yet.**")
+                st.caption("Only rated skills appear in Skills to develop and in the learning path. "
+                           "Rate the missing ones for a complete plan.")
+                only_unrated = st.toggle("Show only the skills I haven't rated", key="only_unrated_"+key)
         table = visible[["skill","relation_type","skill_type","skill_id"]].reset_index(drop=True)
+        if only_unrated:
+            table = table[table.skill_id.isin(unrated.skill_id)].reset_index(drop=True)
+            if table.empty:
+                st.info("The unrated skills are hidden by your current filter. Include all optional skills to see them.")
         table.insert(0,"rating",table.skill_id.map(ratings).astype("Int64"))
         with st.form("review_"+key):
             edited = st.data_editor(table, height=315, width="stretch", hide_index=True,
@@ -81,7 +106,7 @@ def render_dashboard2(live):
                 column_config={"skill_id":None, "skill":"Skill", "relation_type":"Requirement",
                     "skill_type":"Type","rating":st.column_config.SelectboxColumn("Your rating",options=list(range(5)))})
             if st.form_submit_button("Update learning plan", type="primary"):
-                for sid in visible.skill_id:
+                for sid in table.skill_id:   # only the rows on screen are replaced
                     ratings.pop(sid, None)
                 ratings.update({r.skill_id:int(r.rating) for r in edited.dropna(subset=["rating"]).itertuples()})
         rated = rows[rows.skill_id.isin(ratings)]
@@ -106,4 +131,3 @@ def render_dashboard2(live):
             S.render_progress(path, key)
     with jobs:
         vacancies(title)
-

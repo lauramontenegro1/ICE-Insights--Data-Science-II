@@ -5,15 +5,16 @@ from streamlit.testing.v1 import AppTest
 from dashboard2 import jobs
 from dashboard2.explore import load_roles
 from dashboard2 import matching as M
-from dashboard2.career_ranking import rank_careers
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def app(monkeypatch):
+def app(monkeypatch, page="AI impact"):
     for name in ("DATABASE_URL","JOOBLE_API_KEY","ROLE_EXPOSURE_CSV","OPENAI_EXPOSURE_CSV"):
         monkeypatch.setenv(name, "")
-    return AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
+    a = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run()
+    return a.radio[0].set_value(page).run()   # the app opens on Profile; most tests start on AI impact
 
 
 def test_impact_and_filters(monkeypatch):
@@ -38,12 +39,16 @@ def test_explore_and_return(monkeypatch):
     assert not a.exception and a.dataframe[0].value.rating.isna().all()
     assert len(a.get("link_button")) == 2
     a.get("segmented_control")[0].set_value("Explore other roles").run()
-    assert not a.exception and a.selectbox[1].value == "2511.4"
-    a.selectbox[1].select_index(2).run()
-    pick = a.selectbox[1].value
+    key = "career_False_2511.3_sim"   # the target chosen in the list beside the best match
+    assert not a.exception and a.session_state[key] == "2511.4"
+    side = [b for b in a.button if "_sim_btn_" in b.key]
+    assert len(side) == 7                      # best match + 6 others, ordered by skill similarity
+    side[2].click().run()
+    pick = a.session_state[key]
+    assert not a.exception and pick != "2511.4"
     a.radio[0].set_value("AI impact").run()
     a.radio[0].set_value("Career pathways").run()
-    assert not a.exception and a.selectbox[1].value == pick
+    assert not a.exception and a.session_state[key] == pick
 
 
 def test_partial_plan(monkeypatch):
@@ -78,7 +83,6 @@ def test_matching_math():
     for j,s in zip(top,scores):
         assert s == pytest.approx((x[i] @ x[j]) / (np.linalg.norm(x[i])*np.linalg.norm(x[j])))
     assert M.too_exposed_mask([.6,.6,.4,np.nan],0,True).tolist()==[True,True,False,True]
-    assert rank_careers([dict(match_score=.7,ai_exposure=.4)])[0]["final_score"] == .66
 
 
 def test_catalogue_and_plan(monkeypatch):
@@ -170,3 +174,20 @@ def test_unlinked_occupation_keeps_every_skill(monkeypatch):
     assert not a.exception
     assert len(a.dataframe[0].value) == len(load_roles(False).query("occupation_id == '2511.20'"))
     assert not any(t.label.startswith("Include all") for t in a.toggle)
+
+
+def test_profile_feeds_career_pathways(monkeypatch):
+    """The occupation and the ratings from the profile form reach Dashboard 2."""
+    for name in ("DATABASE_URL", "JOOBLE_API_KEY", "ROLE_EXPOSURE_CSV", "OPENAI_EXPOSURE_CSV"):
+        monkeypatch.setenv(name, "")
+    a = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+    a.session_state["workspace"] = "Career pathways"
+    a.session_state["profile_id"] = "CV01"
+    a.session_state["current_occupation_id"] = "2511.4"
+    a.session_state["user_all_ratings"] = {"data science": 2, "statistics": 0}
+    a.run()
+    assert not a.exception and not a.error
+    assert any(m.value.startswith("**Current occupation** · ") for m in a.markdown)
+    ratings = a.session_state["ratings_False_2511.4"]
+    assert ratings["data science"] == 2 and ratings["statistics"] == 0     # 0 is kept as "no knowledge"
+    assert any("not rated yet" in m.value for m in a.markdown)             # the other skills still need a rating

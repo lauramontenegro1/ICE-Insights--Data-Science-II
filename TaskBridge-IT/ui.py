@@ -10,6 +10,30 @@ def navigate(destination, live, goal=None):
         st.session_state[f"confirm_role_{live}"] = True
 
 
+def scroll_top_on_page_change(page):
+    """Streamlit keeps the scroll position when the page changes: go back to the top once."""
+    if st.session_state.get("_last_page") == page:
+        return
+    first_run = "_last_page" not in st.session_state
+    st.session_state["_last_page"] = page
+    if first_run:
+        return
+    import uuid
+    import streamlit.components.v1 as components
+    components.html(
+        f"""<script>/* {uuid.uuid4().hex} */
+        const go = () => {{
+          const doc = window.parent.document;
+          for (const s of ['[data-testid="stMain"]', '[data-testid="stAppViewContainer"]', 'section.main']) {{
+            const e = doc.querySelector(s);
+            if (e) e.scrollTo({{ top: 0 }});
+          }}
+          window.parent.scrollTo({{ top: 0 }});
+        }};
+        go(); setTimeout(go, 150); setTimeout(go, 500);
+        </script>""", height=0)
+
+
 def intro(section, question, description):
     st.markdown(f'<div class="tb-label">{section}</div>', unsafe_allow_html=True)
     st.title(question)
@@ -57,11 +81,15 @@ def shell():
         <circle cx="3" cy="8" r="3" fill="white"/><circle cx="29" cy="8" r="3" fill="white"/></svg>
         <strong>TaskBridge IT</strong><small>Career intelligence for IT professionals</small></div>""", unsafe_allow_html=True)
         st.markdown('<div class="tb-label">Your workspace</div>', unsafe_allow_html=True)
-        page = st.radio("Workspace", ["AI impact", "Career pathways"], key="workspace",
-                        captions=["Find tasks AI could help with", "Compare roles and plan learning"],
+        page = st.radio("Workspace", ["Profile", "AI impact", "Career pathways"], key="workspace",
+                        captions=["Tell us about your role and skills", "Find tasks AI could help with",
+                                  "Compare roles and plan learning"],
                         label_visibility="collapsed")
         st.divider()
-        if page == "AI impact":
+        if page == "Profile":
+            st.markdown("**:material/person: Your profile**")
+            st.caption("Your occupation and skills are used in the other workspaces during this session.")
+        elif page == "AI impact":
             st.markdown("**:material/touch_app: Try the task matrix**")
             st.caption("Select a coloured square to see one task, its estimated time share and the evidence behind it.")
         else:

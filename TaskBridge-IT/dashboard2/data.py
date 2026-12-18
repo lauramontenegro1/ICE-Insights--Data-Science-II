@@ -84,6 +84,19 @@ def get_occupation_skills(occupation_id, source):
     return query(sql, {"occupation_id": occupation_id})
 
 
+def get_occupation_task_sources():
+    """(occupation_id, source, source_task_id) of every task linked to an occupation.
+
+    Used to give each occupation the same OpenAI exposure index that Dashboard 1 shows:
+    the O*NET task ids are looked up in the cleaned OpenAI scores file.
+    """
+    return query("""
+        SELECT ot.occupation_id, t.source, t.source_task_id
+        FROM public.occupations_task AS ot
+        JOIN public.tasks AS t ON t.id = ot.task_id;
+    """)
+
+
 def get_skill_labels(skill_ids):
     """Preferred + alternative names, used to match skills to courses."""
     if not skill_ids:
@@ -111,4 +124,3 @@ def get_tasks_for_skills(occupation_id, skill_ids, tables=None):
         WHERE ts.skill_id = ANY(%(ids)s) AND ts.validation <> 'rejected'
         ORDER BY ts.skill_id, ts.similarity DESC;
     """, {"occ": occupation_id, "ids": list(skill_ids)})
-

@@ -20,6 +20,10 @@ LEFT JOIN public.ilo_exposure AS e ON e.id = ot.task_id
 WHERE ot.occupation_id = %(occupation_id)s
 ORDER BY ot.task_id;
 """
+PROFILE_SQL = """
+SELECT current_occupation_id
+FROM public.user_profiles WHERE profile_id = %(profile_id)s;
+"""
 TASK_COLUMNS = ['occupation_id','task_id','task_description','task_type','source',
                 'source_task_id','exposure_score','ilo_task_description','semantic_similarity']
 
@@ -37,6 +41,13 @@ def query(sql, params=None):
             cur.execute(sql, params)
             cols = [c.name for c in cur.description]
             return pd.DataFrame(cur.fetchall(), columns=cols)
+
+
+def get_profile_occupation(profile_id):
+    """occupations.id chosen in the employee profile form (None if the profile has none)."""
+    df = query(PROFILE_SQL, {'profile_id': profile_id})
+    value = df['current_occupation_id'].iloc[0] if not df.empty else None
+    return None if value is None or pd.isna(value) else str(value)
 
 
 def get_occupations(mode):

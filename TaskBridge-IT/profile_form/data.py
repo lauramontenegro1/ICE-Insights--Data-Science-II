@@ -1,25 +1,12 @@
-"""
-Data for the employee profile form, and its connection to the backend.
 
-Occupations, skills and tasks come from the cleaned ESCO / O*NET tables in
-cleaning_data/, exported to frontend/data/ by `python export_frontend_data.py`.
-Submitted profiles are sent to the profile API in backend/ (POST /api/profiles), which
-assigns the profile ID and submission time and stores them. Set PROFILE_API_URL
-(default http://127.0.0.1:8000) and, if the backend uses one, PROFILE_API_KEY.
-"""
 
 from __future__ import annotations
 
-import json
-import os
-from pathlib import Path
 from typing import Dict, List, Tuple
 
-import requests
 import streamlit as st
 
-HERE = Path(__file__).resolve().parent
-DATA_DIR = HERE / "data"
+from . import db
 
 LANGUAGES = ["German", "English", "French", "Spanish", "Hindi"]
 LANGUAGE_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2", "Native / bilingual"]
@@ -100,28 +87,15 @@ GENERAL_INTERESTS = [
 EMPTY_DETAILS = {"essentialSkills": [], "optionalSkills": [], "tasks": []}
 
 
-def _read_json(name: str):
-    with open(DATA_DIR / name, encoding="utf-8") as f:
-        return json.load(f)
-
-
-def _conn():
-    return st.connection("neon", type="sql")
-
-
 # cache_resource hands out the same objects on every run: treat them as read-only.
 @st.cache_resource(ttl=3600)
 def load_options() -> dict:
     """Occupations and the ESCO skill list, read from Neon, plus lookups built from them."""
-    conn = _conn()
-    occ = conn.query(
-        "SELECT id, title FROM occupations WHERE title IS NOT NULL ORDER BY title",
-        ttl=3600,
-    )
+    occ = db.read("SELECT id, title FROM occupations WHERE title IS NOT NULL ORDER BY title")
     # The database has no career area / sector: the form shows one searchable list instead.
-    occupations = [{"id": r.id, "title": r.title, "sector": "", "area": ""} for r in occ.itertuples()]
-    sk = conn.query("SELECT preferred_label FROM skills ORDER BY preferred_label", ttl=3600)
-    skills = list(dict.fromkeys(sk["preferred_label"]))
+    occupations = [{"id": r["id"], "title": r["title"], "sector": "", "area": ""} for r in occ]
+    sk = db.read("SELECT preferred_label FROM skills ORDER BY preferred_label")
+    skills = list(dict.fromkeys(r["preferred_label"] for r in sk))
     all_occupations = list(dict.fromkeys(o["title"] for o in occupations)) + ["Not sure"]
     return {
         "careerAreas": [],
@@ -136,24 +110,21 @@ def load_options() -> dict:
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def _details_from_db(occupation_id: str) -> dict:
-    conn = _conn()
-    rel = conn.query(
+    rel = db.read(
         "SELECT preferred_label, relation_type FROM occupations_skills "
-        "WHERE occupation_id = :o AND preferred_label IS NOT NULL ORDER BY preferred_label",
-        params={"o": occupation_id},
-        ttl=3600,
+        "WHERE occupation_id = %(o)s AND preferred_label IS NOT NULL ORDER BY preferred_label",
+        {"o": occupation_id},
     )
-    tasks = conn.query(
+    tasks = db.read(
         "SELECT DISTINCT t.id, t.task_description FROM tasks t JOIN occupations o "
         "ON (t.occupation_onet_id = o.onet_id OR t.occupation_id_esco = o.esco_id) "
-        "WHERE o.id = :o ORDER BY t.task_description",
-        params={"o": occupation_id},
-        ttl=3600,
+        "WHERE o.id = %(o)s ORDER BY t.task_description",
+        {"o": occupation_id},
     )
     return {
-        "essentialSkills": [r.preferred_label for r in rel.itertuples() if r.relation_type == "essential"],
-        "optionalSkills": [r.preferred_label for r in rel.itertuples() if r.relation_type == "optional"],
-        "tasks": [{"id": r.id, "text": r.task_description} for r in tasks.itertuples()],
+        "essentialSkills": [r["preferred_label"] for r in rel if r["relation_type"] == "essential"],
+        "optionalSkills": [r["preferred_label"] for r in rel if r["relation_type"] == "optional"],
+        "tasks": [{"id": r["id"], "text": r["task_description"]} for r in tasks],
     }
 
 
@@ -190,39 +161,11 @@ def rating_skill_rows(details: dict, own_skills: List[str]) -> List[Tuple[str, s
     return rows
 
 
-API_URL = os.environ.get("PROFILE_API_URL", "http://127.0.0.1:8000").rstrip("/")
-API_KEY = os.environ.get("PROFILE_API_KEY", "")
-TIMEOUT_SECONDS = 15
-
-
-def _headers() -> Dict[str, str]:
-    return {"X-API-Key": API_KEY} if API_KEY else {}
-
-
-def _error_detail(response: requests.Response) -> str:
-    try:
-        detail = response.json().get("detail", response.text)
-    except ValueError:
-        return response.text[:300] or response.reason
-    if isinstance(detail, list):  # validation errors: [{"loc": [...], "msg": "..."}]
-        return "; ".join(
-            f"{'.'.join(str(part) for part in error.get('loc', [])[1:])}: {error.get('msg', '')}" for error in detail[:5]
-        )
-    return str(detail)
-
-
 def save_profile(profile: dict) -> Dict[str, str]:
-    """Grava o perfil no Neon (profile_db.py). Devolve {profileId, submittedAt, ..., userSkills, ...}."""
-    import profile_db
-
-    return profile_db.save_profile(profile)
+    """Grava o perfil no Neon (db.py). Devolve {profileId, submittedAt, ..., userSkills, ...}."""
+    return db.save_profile(profile)
 
 
-@st.cache_data(ttl=10, show_spinner=False)
 def backend_problem() -> str:
-    """Vazio se o Neon responde; senão, o que está errado."""
-    try:
-        st.connection("neon", type="sql").query("SELECT 1", ttl=0)
-    except Exception as error:
-        return f"The database is not reachable, so the profile cannot be submitted yet ({type(error).__name__})."
-    return ""
+    """Vazio se dá para gravar no Neon; senão, o que está errado."""
+    return db.write_problem()

@@ -1,13 +1,18 @@
 """
-TaskBridge IT: employee profile form (Streamlit).
+TaskBridge IT: employee profile form, as a page of the TaskBridge app (Streamlit).
 
-Run from this folder:  streamlit run app.py
+render_profile() is called from app.py when the "Profile" workspace is selected.
+The form is a 7-step wizard. All answers live in st.session_state.pf_data, a dict
+with the same fields as the saved profile. Widgets never own the answers: each one
+is seeded from that dict when it is drawn and copied back into it, so answers
+survive moving between steps (Streamlit forgets the state of widgets that are not
+drawn in a run). The form's own keys all start with pf_ (or are widget keys) so
+they do not clash with the dashboards.
 
-The form is a 7-step wizard. All answers live in st.session_state.data, a dict
-with the same fields as the saved profile JSON. Widgets never own the answers:
-each one is seeded from that dict when it is drawn and copied back into it, so
-answers survive moving between steps (Streamlit forgets the state of widgets
-that are not drawn in a run).
+On submit the profile goes to Neon (db.py) and these keys are left in the session
+for the dashboards: profile_id, current_occupation_id, user_skills (skill ids with
+rating 1-4), user_skill_ratings ({skill_id: rating}, 1-4 only) and user_all_ratings
+({skill_id: rating}, 0 included).
 """
 
 from __future__ import annotations
@@ -20,13 +25,10 @@ from typing import Any, Callable, Dict, List, Optional
 import streamlit as st
 import streamlit.components.v1 as components
 
-import profile_data as api
+from ui import navigate
 
-st.set_page_config(
-    page_title="TaskBridge IT · Employee profile",
-    page_icon=str(api.HERE / "favicon.png"),
-    layout="centered",
-)
+from . import data as api
+from . import db
 
 STEPS = [
     ("Consent", "Privacy & permissions"),
@@ -96,14 +98,14 @@ def initial_data() -> dict:
 
 def init_state() -> None:
     defaults = {
-        "data": initial_data,
-        "step": lambda: 0,
-        "errors": dict,
-        "submitted": lambda: False,
-        "saved": dict,  # the backend's record of the submitted profile: ID, file, date and time
-        "cv_uploads": lambda: 0,  # bumped to give the CV uploader a fresh, empty widget
-        "scroll_top": lambda: False,
-        "_bindings": dict,  # widget key -> function that copies its value into the form data
+        "pf_data": initial_data,
+        "pf_step": lambda: 0,
+        "pf_errors": dict,
+        "pf_submitted": lambda: False,
+        "pf_saved": dict,  # the backend's record of the submitted profile: ID, file, date and time
+        "pf_cv_uploads": lambda: 0,  # bumped to give the CV uploader a fresh, empty widget
+        "pf_scroll_top": lambda: False,
+        "pf_bindings": dict,  # widget key -> function that copies its value into the form data
     }
     for key, make in defaults.items():
         if key not in ss:
@@ -111,24 +113,24 @@ def init_state() -> None:
 
 
 def D() -> dict:
-    return ss.data
+    return ss.pf_data
 
 
 def bind(key: str, setter: Callable[[Any], None], seed: Any) -> str:
     """Seed a widget from the form data (if Streamlit has no value for it) and register its setter."""
     if key not in ss:
         ss[key] = seed
-    ss._bindings[key] = setter
+    ss.pf_bindings[key] = setter
     return key
 
 
 def flush() -> None:
     """Copy every bound widget's current value into the form data."""
-    for key, setter in list(ss._bindings.items()):
+    for key, setter in list(ss.pf_bindings.items()):
         if key in ss:
             setter(ss[key])
         else:
-            del ss._bindings[key]
+            del ss.pf_bindings[key]
 
 
 def set_field(name: str, value: Any) -> None:
@@ -214,8 +216,8 @@ def section_title(title: str, intro: str) -> None:
 
 def field_error(*names: str) -> bool:
     for name in names:
-        if name in ss.errors:
-            st.markdown(f":red[{md(ss.errors[name])}]")
+        if name in ss.pf_errors:
+            st.markdown(f":red[{md(ss.pf_errors[name])}]")
             return True
     return False
 
@@ -306,17 +308,17 @@ def validate(step: int) -> Dict[str, str]:
 
 def go_to(step: int) -> None:
     flush()
-    ss.errors = {}
-    ss.step = step
-    ss.scroll_top = True
+    ss.pf_errors = {}
+    ss.pf_step = step
+    ss.pf_scroll_top = True
 
 
 def next_step() -> None:
     flush()
-    ss.errors = validate(ss.step)
-    if not ss.errors:
-        ss.step = min(len(STEPS) - 1, ss.step + 1)
-    ss.scroll_top = True
+    ss.pf_errors = validate(ss.pf_step)
+    if not ss.pf_errors:
+        ss.pf_step = min(len(STEPS) - 1, ss.pf_step + 1)
+    ss.pf_scroll_top = True
 
 
 def export_profile() -> dict:
@@ -333,28 +335,38 @@ def submit() -> None:
     for step in range(len(STEPS) - 1):
         errors = validate(step)
         if errors:
-            ss.errors = errors
-            ss.step = step
-            ss.scroll_top = True
+            ss.pf_errors = errors
+            ss.pf_step = step
+            ss.pf_scroll_top = True
             return
     try:
-        ss.saved = api.save_profile(export_profile())
+        ss.pf_saved = api.save_profile(export_profile())
     except (OSError, ValueError) as error:
-        ss.errors = {"save": f"The profile could not be saved: {error}"}
+        ss.pf_errors = {"save": f"The profile could not be saved: {error}"}
         return
     # Chaves que o job matching lê (ver README): ids do banco, só skills com rating 1-4.
-    ss["profile_id"] = ss.saved["profileId"]
-    ss["current_occupation_id"] = ss.saved["currentOccupationId"]
-    ss["user_skills"] = ss.saved["userSkills"]
-    ss["user_skill_ratings"] = ss.saved["userSkillRatings"]
-    ss.errors = {}
-    ss.submitted = True
-    ss.scroll_top = True
+    ss["profile_id"] = ss.pf_saved["profileId"]
+    ss["current_occupation_id"] = ss.pf_saved["currentOccupationId"]
+    ss["user_skills"] = ss.pf_saved["userSkills"]
+    ss["user_skill_ratings"] = ss.pf_saved["userSkillRatings"]
+    ss["user_all_ratings"] = ss.pf_saved["allRatings"]
+    ss.pf_errors = {}
+    ss.pf_submitted = True
+    ss.pf_scroll_top = True
+
+
+FORM_KEY_PREFIXES = (
+    "pf_", "field_", "lang_", "skill_", "rate_", "top_", "task_", "ai_role_", "nav_", "edit_",
+    "cv_upload_", "suggest_", "show_all_skills", "target_occupations", "general_interests",
+)
+PROFILE_KEYS = ("profile_id", "current_occupation_id", "user_skills", "user_skill_ratings", "user_all_ratings")
 
 
 def start_new_profile() -> None:
+    """Forget this form and the profile it produced; the dashboards' own state is left alone."""
     for key in list(ss.keys()):
-        del ss[key]
+        if key.startswith(FORM_KEY_PREFIXES) or key in PROFILE_KEYS:
+            del ss[key]
 
 
 # ---------------------------------------------------------------------------
@@ -395,7 +407,7 @@ def cv_uploaded(key: str) -> None:
     if file is not None and file.size <= MAX_CV_BYTES:
         D()["cvName"] = file.name
         D()["skipCv"] = False
-    ss.cv_uploads += 1  # show an empty uploader again; the file card below names the CV
+    ss.pf_cv_uploads += 1  # show an empty uploader again; the file card below names the CV
 
 
 def remove_cv() -> None:
@@ -421,7 +433,7 @@ def step_cv() -> None:
             name.markdown(f":material/description: **{md(d['cvName'])}**  \n:green[Ready to use]")
             remove.button("Remove", on_click=remove_cv, type="tertiary")
 
-    key = f"cv_upload_{ss.cv_uploads}"
+    key = f"cv_upload_{ss.pf_cv_uploads}"
     st.file_uploader(
         "Replace your CV" if d["cvName"] else "Upload your CV",
         type=["pdf", "docx"],
@@ -1036,14 +1048,14 @@ def sidebar() -> None:
         st.markdown("### TaskBridge :gray[IT]")
         st.caption("Career development")
         st.caption(":material/lock: Your profile is private")
-        if ss.submitted:
+        if ss.pf_submitted:
             return
         st.divider()
         st.caption("**EMPLOYEE PROFILE**")
         for index, (title, detail) in enumerate(STEPS):
-            if index < ss.step:
+            if index < ss.pf_step:
                 icon = ":material/check_circle:"
-            elif index == ss.step:
+            elif index == ss.pf_step:
                 icon = ":material/radio_button_checked:"
             else:
                 icon = ":material/radio_button_unchecked:"
@@ -1052,7 +1064,7 @@ def sidebar() -> None:
                 key=f"nav_{index}",
                 help=detail,
                 icon=icon,
-                type="primary" if index == ss.step else "tertiary",
+                type="primary" if index == ss.pf_step else "tertiary",
                 on_click=go_to,
                 args=(index,),
                 width="stretch",
@@ -1063,26 +1075,33 @@ def thank_you() -> None:
     with st.container(border=True):
         st.markdown("## :green[:material/check_circle:] Profile submitted")
         st.markdown(
-            f"Thank you. Profile **{md(ss.saved['profileId'])}** has been saved to **{md(ss.saved['file'])}**."
+            f"Thank you. Profile **{md(ss.pf_saved['profileId'])}** has been saved to **{md(ss.pf_saved['file'])}**."
         )
-        if ss.saved.get("submittedDate"):
+        if ss.pf_saved.get("submittedDate"):
             st.markdown(
-                f":material/schedule: Submitted on **{ss.saved['submittedDate']}** at "
-                f"**{ss.saved['submittedTime']}** ({md(ss.saved['timeZone'])})"
+                f":material/schedule: Submitted on **{ss.pf_saved['submittedDate']}** at "
+                f"**{ss.pf_saved['submittedTime']}** ({md(ss.pf_saved['timeZone'])})"
             )
-        st.button("Fill in another profile", type="primary", on_click=start_new_profile)
+        st.button(
+            "Continue to your AI assessment",
+            icon=":material/arrow_forward:",
+            type="primary",
+            on_click=navigate,
+            args=("AI impact", ss.get("pf_live", False)),
+        )
+        st.button("Fill in another profile", on_click=start_new_profile)
         st.caption("You can update or delete your information at any time.")
 
 
 def form() -> None:
-    step = ss.step
+    step = ss.pf_step
     st.progress((step + 1) / len(STEPS), text=f"Step {step + 1} of {len(STEPS)} · {STEPS[step][0]}")
 
-    if "save" in ss.errors:
-        st.error(md(ss.errors["save"]), icon=":material/cloud_off:")
-    elif ss.errors:
-        messages = list(dict.fromkeys(ss.errors.values()))
-        count = "one field" if len(ss.errors) == 1 else f"{len(ss.errors)} fields"
+    if "save" in ss.pf_errors:
+        st.error(md(ss.pf_errors["save"]), icon=":material/cloud_off:")
+    elif ss.pf_errors:
+        messages = list(dict.fromkeys(ss.pf_errors.values()))
+        count = "one field" if len(ss.pf_errors) == 1 else f"{len(ss.pf_errors)} fields"
         st.error(
             f"**Please check {count}**\n\n" + "\n".join(f"- {md(message)}" for message in messages),
             icon=":material/info:",
@@ -1091,7 +1110,7 @@ def form() -> None:
     with st.container(border=True):
         RENDER_STEP[step]()
 
-    if step == len(STEPS) - 1 and "save" not in ss.errors:
+    if step == len(STEPS) - 1 and "save" not in ss.pf_errors:
         problem = api.backend_problem()
         if problem:
             st.warning(md(problem), icon=":material/cloud_off:")
@@ -1121,13 +1140,25 @@ def scroll_to_top() -> None:
     )
 
 
-init_state()
-flush()
-sidebar()
-if ss.submitted:
-    thank_you()
-else:
-    form()
-if ss.scroll_top:
-    ss.scroll_top = False
-    scroll_to_top()
+def render_profile(live: bool = False) -> None:
+    ss.pf_live = live
+    if not db.read_url():
+        st.title("Employee profile")
+        st.info("The profile form needs the database. Set DATABASE_URL (and PROFILE_DATABASE_URL to save profiles) in the .env file.")
+        return
+    try:
+        api.load_options()
+    except Exception as error:
+        st.title("Employee profile")
+        st.error(f"Could not load occupations and skills from the database ({type(error).__name__}).")
+        return
+    init_state()
+    flush()
+    sidebar()
+    if ss.pf_submitted:
+        thank_you()
+    else:
+        form()
+    if ss.pf_scroll_top:
+        ss.pf_scroll_top = False
+        scroll_to_top()
